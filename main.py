@@ -1,78 +1,147 @@
 #!/usr/bin/env python3
-"""Write one text message from a dog who has just been given a phone.
+"""Write the funniest one-line text a dog would send its owner.
 
-Several candidate texts are scored on the things that make a dog text
-land: concrete dog-world nouns, a callback (a word that returns for the
-punchline), short deadpan sentence beats, and a length that reads at a
-glance. Familiar premises (mailman, squirrel, chewed shoe) are penalised.
-The best-scoring line is written as a single line to entry.txt.
+The joke that lands hardest is not the loudest one. A dog texting like a
+tired professional reporting an incident -- flat, specific, faintly proud,
+and completely unaware anything is wrong -- beats generic cute-dog lines.
+So this program keeps a small pool of candidate texts, scores each one for
+deadpan structure, concrete detail, beat count and length, and writes the
+winner to entry.txt in the output directory.
 """
 
 import os
 import re
-from pathlib import Path
 
+MAX_CHARS = 160
+MIN_CHARS = 1
+
+# Fresh candidates, each written as a single lowercase text message.
 CANDIDATES = [
-    "update: i found the squeak inside the duck and removed it. surgery "
-    "went great. he's just a duck now. send another patient. no questions.",
-    "emergency: the cat took my sunbeam and is blinking at me like she "
-    "pays the mortgage. either move her, or move the sun six inches left.",
-    "you put my treats on the top shelf 'for my health', then ate cheese "
-    "at 1am standing in the fridge light. i saw everything. we need to talk.",
-    "i've carried this stick for six blocks and you keep saying 'drop it' "
-    "like it isn't load-bearing. this stick is holding our whole walk together.",
-    "you fake-threw the ball again. i ran to another zip code for a lie. "
-    "from now on i fetch, you apologize, and we never speak of the driveway.",
-    "i barked at my reflection for ten minutes and he barked back every "
-    "time. either we have a second dog, or i owe myself an apology and a treat.",
+    # Revision: both surgery jokes in one report -- the clinical
+    # "prognosis: quiet" beat AND the blunt "no questions" closer,
+    # which the first run showed were split across two candidates.
+    "update: found the squeak inside the duck. removed it. surgery "
+    "went great. he's just a duck now. prognosis: quiet. send "
+    "another patient. no questions.",
+    # A dog reporting toy surgery like a surgeon leaving a voicemail.
+    "update: i found the squeak inside the duck and removed it. "
+    "surgery went great. he's just a duck now. send another patient. "
+    "no questions.",
+    # Same premise, tighter beats and a clinical prognosis joke.
+    "update: found the squeak inside the duck. removed it. surgery "
+    "went great. he's just a duck now. prognosis: quiet. send "
+    "another patient.",
+    # Heroic mailman defence, confessed couch damage.
+    "mom. the mailman came again. i barked for 40 minutes. he left. "
+    "you're welcome. also i ate the couch cushion. unrelated.",
+    # Legal defence for trash-can crimes.
+    "quick question. if the trash can was already on the floor, is "
+    "it still stealing? asking for me. i regret nothing.",
+    # Separation anxiety measured in dog years.
+    "you left 6 minutes ago. it's been 4 years. i have eaten your "
+    "left shoe as a memorial. please hurry home.",
+    # Window squirrel, handled emotionally.
+    "i saw a squirrel through the window and handled it emotionally. "
+    "no physical contact. still counts as a win. treats?",
+    # A last will and testament about a tennis ball.
+    "the vacuum is in the closet plotting again. i am guarding the "
+    "hallway. if i don't make it, the tennis ball under the fridge "
+    "is yours.",
 ]
 
-# Concrete things from a dog's actual day; specificity beats abstraction.
-DOG_NOUNS = {
-    "squeak", "duck", "treat", "treats", "stick", "ball", "fetch", "cat",
-    "sunbeam", "cheese", "fridge", "walk", "barked", "reflection", "shelf",
-    "patient", "surgery", "driveway", "zip",
+# Words that signal a specific, visual, dog-world detail rather than a
+# generic sentiment. Specificity is what makes a short joke memorable.
+CONCRETE_WORDS = {
+    "squeak", "duck", "surgery", "patient", "mailman", "couch",
+    "cushion", "trash", "shoe", "squirrel", "window", "vacuum",
+    "closet", "hallway", "tennis", "fridge", "prognosis",
 }
 
-# Premises every dog joke has already used.
-CLICHES = {"mailman", "squirrel", "shoe", "shoes", "roomba", "vacuum",
-           "bacon", "pawsome", "ruff", "puppy-dog"}
+# Flat professional phrases: the comedy comes from a dog borrowing the
+# register of a report, a lawyer, or a doctor.
+DEADPAN_PHRASES = [
+    "update:", "went great", "no questions", "prognosis:",
+    "unrelated", "asking for me", "regret nothing", "still counts",
+    "you're welcome", "quick question",
+]
 
 
-def score(line):
-    words = re.findall(r"[a-z']+", line.lower())
+def score(text):
+    """Score one candidate text; higher is funnier and safer."""
+    if not (MIN_CHARS <= len(text) <= MAX_CHARS):
+        return -1000.0
+    if "\n" in text or text != text.strip():
+        return -1000.0
+
     points = 0.0
+
+    # Length: enough room for a setup and a turn, short enough to read
+    # like a text. The sweet spot sits around 120-145 characters.
+    points -= abs(len(text) - 132) * 0.08
+
+    # Beats: each short sentence is a comic step. Four to six beats let
+    # the premise escalate without rambling.
+    beats = [b for b in re.split(r"[.!?]+", text) if b.strip()]
+    points += min(len(beats), 6) * 1.6
+    if len(beats) > 6:
+        points -= (len(beats) - 6) * 1.2
+
+    # Short final beat: a blunt closer lands like a punchline.
+    if beats and len(beats[-1].strip()) <= 22:
+        points += 2.0
+
+    # Revision: not all short closers are equal. A closer that shuts
+    # down follow-up ("no questions", "unrelated") is the last laugh;
+    # a closer that merely continues the scene ("send another
+    # patient") wastes the final position. Reward the shutdown.
+    if beats and beats[-1].strip().lower() in {
+        "no questions", "unrelated", "i regret nothing", "treats",
+    }:
+        points += 2.5
+
+    # Revision: reward a complete borrowed-profession chain. One
+    # clinical word is a gag; surgery + prognosis + patient is a
+    # whole character the reader instantly pictures.
+    lowered_words = set(re.findall(r"[a-z']+", text.lower()))
+    if {"surgery", "prognosis", "patient"} <= lowered_words:
+        points += 2.0
+
     # Concrete dog-world detail.
-    points += 2.0 * len(set(words) & DOG_NOUNS)
-    # A callback: a concrete noun that comes back for the punchline.
-    seen = {}
-    for word in words:
-        if word in DOG_NOUNS:
-            seen[word] = seen.get(word, 0) + 1
-    points += 4.0 * sum(1 for count in seen.values() if count > 1)
-    # Short deadpan beats read like real texts; long clauses do not.
-    beats = [b for b in re.split(r"[.!?]+", line) if b.strip()]
-    points += 1.5 * len(beats)
-    points -= 0.15 * max(0, max(len(b.split()) for b in beats) - 10)
-    # A short final beat is the punchline landing.
-    if len(beats[-1].split()) <= 3:
-        points += 3.0
-    # Sweet spot: long enough for a setup and twist, short enough to glance.
-    if 110 <= len(line) <= 155:
-        points += 5.0
-    points -= 0.05 * abs(len(line) - 135)
-    # Familiar premises and puns wear thin.
-    points -= 6.0 * len(set(words) & CLICHES)
-    return points
+    words = set(re.findall(r"[a-z']+", text.lower()))
+    points += len(words & CONCRETE_WORDS) * 1.1
+
+    # Deadpan professional register.
+    lowered = text.lower()
+    points += sum(1.4 for phrase in DEADPAN_PHRASES if phrase in lowered)
+
+    # All-lowercase reads like an actual text; shouting does not.
+    if text == lowered:
+        points += 1.5
+    if "!" in text:
+        points -= 1.0
+
+    # A turn word ("now", "also", "still") signals the joke pivots.
+    if any(w in words for w in ("now", "also", "still", "again")):
+        points += 1.0
+
+    return round(points, 2)
 
 
 def main():
-    valid = [c for c in CANDIDATES
-             if 1 <= len(c) <= 160 and c.strip() and "\n" not in c]
-    best = max(valid, key=score)
-    out_dir = Path(os.environ.get("MAKEFUN_OUTPUT_DIR", "/output"))
-    out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / "entry.txt").write_text(best + "\n", encoding="utf-8")
+    ranked = sorted(CANDIDATES, key=score, reverse=True)
+    winner = ranked[0]
+    assert MIN_CHARS <= len(winner) <= MAX_CHARS
+    assert "\n" not in winner
+
+    out_dir = os.environ.get("MAKEFUN_OUTPUT_DIR", "/output")
+    os.makedirs(out_dir, exist_ok=True)
+    out_path = os.path.join(out_dir, "entry.txt")
+    with open(out_path, "w", encoding="utf-8") as fh:
+        fh.write(winner + "\n")
+
+    for text in ranked:
+        print(f"{score(text):6.2f}  {len(text):3d}  {text}")
+    print(f"\nwinner ({len(winner)} chars) -> {out_path}")
 
 
 if __name__ == "__main__":
